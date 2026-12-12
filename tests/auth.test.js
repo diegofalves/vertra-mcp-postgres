@@ -91,3 +91,46 @@ test("application refuses to start without an API key", () => {
     /MCP_API_KEY is required/
   );
 });
+
+const CONNECTOR_KEY = "k".repeat(40);
+const initBody = JSON.stringify({
+  jsonrpc: "2.0",
+  id: 1,
+  method: "initialize",
+  params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } }
+});
+const mcpHeaders = { "content-type": "application/json", accept: "application/json, text/event-stream" };
+
+test("connector URL is disabled unless MCP_CONNECTOR_KEY is configured", async () => {
+  const pool = { query: async () => ({ rows: [] }) };
+  await withServer({ pool, apiKey: "test-secret", connectorKey: "" }, async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/c/${CONNECTOR_KEY}/mcp`, { method: "POST", headers: mcpHeaders, body: initBody });
+    assert.equal(response.status, 401);
+    await response.arrayBuffer();
+  });
+});
+
+test("connector URL accepts the private key for MCP only", async () => {
+  const pool = { query: async () => ({ rows: [] }) };
+  await withServer({ pool, apiKey: "test-secret", connectorKey: CONNECTOR_KEY }, async (baseUrl) => {
+    const ok = await fetch(`${baseUrl}/c/${CONNECTOR_KEY}/mcp`, { method: "POST", headers: mcpHeaders, body: initBody });
+    assert.equal(ok.status, 200);
+    assert.ok(ok.headers.get("mcp-session-id"));
+    await ok.arrayBuffer();
+
+    const wrong = await fetch(`${baseUrl}/c/${"x".repeat(40)}/mcp`, { method: "POST", headers: mcpHeaders, body: initBody });
+    assert.equal(wrong.status, 401);
+    await wrong.arrayBuffer();
+
+    for (const path of [`/c/${CONNECTOR_KEY}/db/tables`, `/c/${CONNECTOR_KEY}/sse`, `/db/tables?k=${CONNECTOR_KEY}`]) {
+      const blocked = await fetch(`${baseUrl}${path}`);
+      assert.equal(blocked.status, 401, path);
+      await blocked.arrayBuffer();
+    }
+  });
+});
+
+test("connector key must be long and different from the API key", () => {
+  assert.throws(() => createApp({ pool: null, apiKey: "test-secret", connectorKey: "short" }), /at least 32/);
+  assert.throws(() => createApp({ pool: null, apiKey: "k".repeat(40), connectorKey: "k".repeat(40) }), /must differ/);
+});

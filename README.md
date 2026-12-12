@@ -20,6 +20,7 @@ The server runs as an Express HTTP service with two layers:
 |---|---|---|
 | `DATABASE_URL_READONLY` | Yes | PostgreSQL connection string for the read-only Railway database |
 | `MCP_API_KEY` | Yes | Bearer token required by all MCP and `/db/*` routes |
+| `MCP_CONNECTOR_KEY` | No | Secret (min. 32 chars, different from `MCP_API_KEY`) that enables `POST/GET/DELETE /c/<key>/mcp`, for clients that cannot send an Authorization header, such as claude.ai custom connectors. Only the MCP endpoint is reachable this way. The key appears in the URL path, so it can show up in access logs: use a dedicated random value and rotate it if exposed |
 | `MCP_ALLOWED_ORIGINS` | No | Comma-separated browser origins; empty denies browser CORS while allowing non-browser clients |
 | `MCP_ENABLE_REST_QUERY` | No | Enables `POST /db/query`; disabled by default |
 | `MCP_DB_POOL_MAX` | No | Maximum PostgreSQL pool size (default `4`, maximum `20`) |
