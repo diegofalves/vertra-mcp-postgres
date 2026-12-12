@@ -84,12 +84,20 @@ export function createDatabasePool() {
 export function createApp({
   pool = createDatabasePool(),
   apiKey = process.env.MCP_API_KEY,
+  connectorKey = process.env.MCP_CONNECTOR_KEY,
   allowedOrigins = parseAllowedOrigins(),
   enableRestQuery = envBoolean("MCP_ENABLE_REST_QUERY", false),
   queryTimeoutMs = envInteger("MCP_DB_STATEMENT_TIMEOUT_MS", 5000, { max: 60000 })
 } = {}) {
   if (!String(apiKey || "").trim()) {
     throw new Error("MCP_API_KEY is required");
+  }
+  const connectorSecret = String(connectorKey || "").trim();
+  if (connectorSecret && connectorSecret.length < 32) {
+    throw new Error("MCP_CONNECTOR_KEY must have at least 32 characters");
+  }
+  if (connectorSecret && connectorSecret === String(apiKey).trim()) {
+    throw new Error("MCP_CONNECTOR_KEY must differ from MCP_API_KEY");
   }
 
   const app = express();
@@ -127,16 +135,10 @@ export function createApp({
     }
   });
 
-  // Every route below this point can expose database metadata or data.
-  app.use(bearerAuth(String(apiKey)));
-
   const sseTransports = new Map();
   const streamableTransports = new Map();
 
-  app.all(
-    "/mcp",
-    express.json({ limit: "32kb" }),
-    async (req, res) => {
+  const mcpHandler = async (req, res) => {
       let transport;
       const sessionId = req.get("mcp-session-id");
 
@@ -179,8 +181,30 @@ export function createApp({
         }
       }
       return undefined;
-    }
-  );
+    };
+
+  // Optional private-URL access for MCP clients that cannot send an Authorization
+  // header (e.g. claude.ai custom connectors). Only the MCP endpoint is reachable
+  // this way, and the secret is distinct from MCP_API_KEY.
+  if (connectorSecret) {
+    app.all(
+      "/c/:key/mcp",
+      (req, res, next) => {
+        if (!safeSecretEqual(String(req.params.key || ""), connectorSecret)) {
+          res.set("WWW-Authenticate", "Bearer");
+          return res.status(401).json({ error: "Unauthorized" });
+        }
+        return next();
+      },
+      express.json({ limit: "32kb" }),
+      mcpHandler
+    );
+  }
+
+  // Every route below this point can expose database metadata or data.
+  app.use(bearerAuth(String(apiKey)));
+
+  app.all("/mcp", express.json({ limit: "32kb" }), mcpHandler);
 
   app.get("/sse", async (req, res) => {
     if (!pool) {
